@@ -11,6 +11,12 @@ const {
   getBuyEligibility,
 } = require("../utils/adminBidding");
 const { normalizeSelectionMode } = require("../utils/playerSelection");
+const {
+  getAuctionBasePrice,
+  getRequiredPlayers,
+  computePurseLimits,
+} = require("../utils/purseRules");
+const { countTeamsNeedingPlayers } = require("../utils/unsoldReturn");
 
 /**
  * GET /api/auction-control/dashboard/:auctionId  (admin / assigned auction admin)
@@ -70,14 +76,25 @@ const getControlDashboard = asyncHandler(async (req, res) => {
     .sort({ name: 1 })
     .lean();
 
+  const requiredPlayers = getRequiredPlayers(auction);
+  const basePrice = getAuctionBasePrice(auction, currentPlayer);
+
   const teamRows = teams.map((team) => {
     const eligibility = onTheBlock
       ? getBuyEligibility({
           team,
           amount: currentBid,
           maxPlayersPerTeam: auction.maxPlayersPerTeam,
+          auction,
+          player: currentPlayer,
         })
       : { canBuy: false, reason: "No player on the block" };
+    const limits = computePurseLimits({
+      remainingBudget: team.remainingBudget,
+      squadCount: (team.players || []).length,
+      requiredPlayers,
+      basePrice,
+    });
     return {
       _id: team._id,
       name: team.name,
@@ -90,6 +107,11 @@ const getControlDashboard = asyncHandler(async (req, res) => {
       maxPlayers: auction.maxPlayersPerTeam,
       canBuy: eligibility.canBuy,
       reason: eligibility.reason,
+      // Purse rule: money that must stay for the rest of the squad, and the
+      // most this team may pay for the player on the block.
+      reserve: limits.reserve,
+      maxBid: limits.maxBid,
+      slotsNeeded: Math.max(0, requiredPlayers - (team.players || []).length),
       balanceAfter: onTheBlock
         ? Number(team.remainingBudget || 0) - currentBid
         : null,
@@ -129,6 +151,8 @@ const getControlDashboard = asyncHandler(async (req, res) => {
       teamBudget: auction.teamBudget ?? auction.startingBudget,
       maxPlayersPerTeam: auction.maxPlayersPerTeam,
       playerSelectionMode: normalizeSelectionMode(auction.playerSelectionMode),
+      playerBasePrice: basePrice,
+      requiredPlayersPerTeam: requiredPlayers,
     },
     session: session
       ? {
@@ -168,6 +192,9 @@ const getControlDashboard = asyncHandler(async (req, res) => {
       sold: byStatus.sold || 0,
       unsold: byStatus.unsold || 0,
       retained: byStatus.retained || 0,
+      // Unsold players come back once everyone else has been through and a
+      // team still needs players.
+      teamsNeedingPlayers: countTeamsNeedingPlayers(teams, requiredPlayers),
     },
   });
 });

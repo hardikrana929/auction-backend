@@ -14,10 +14,20 @@ test("auction -> icon needs a team and becomes retained", () => {
   assert.equal(r.pushToTeam, "t1");
 });
 
-test("moving an icon player to another team pulls from the old one", () => {
+test("an assigned icon player / owner cannot be given to another team", () => {
   const r = planCategoryChange({ category: "icon", status: "retained", team: "t1" }, { teamId: "t2" });
-  assert.equal(r.pullFromTeam, "t1");
-  assert.equal(r.pushToTeam, "t2");
+  assert.match(r.error, /already assigned/);
+  // same team is fine (e.g. switching icon <-> owner of the same team)
+  const same = planCategoryChange({ category: "icon", status: "retained", team: "t1" }, { category: "owner", teamId: "t1" });
+  assert.equal(same.error, undefined);
+  assert.equal(same.pushToTeam, null);
+});
+
+test("to move one, first make him an auction player (frees him), then assign the new team", () => {
+  const freed = planCategoryChange({ category: "icon", status: "retained", team: "t1" }, { category: "auction" });
+  assert.equal(freed.pullFromTeam, "t1");
+  const again = planCategoryChange({ category: "auction", status: "available", team: null }, { category: "icon", teamId: "t2" });
+  assert.equal(again.pushToTeam, "t2");
 });
 
 test("icon -> auction returns the player to the pool", () => {

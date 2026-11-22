@@ -48,6 +48,15 @@ const auctionSchema = new mongoose.Schema(
       min: [0, "Minimum bid cannot be negative"],
     },
 
+    // Base price every player starts at. Chosen when the auction is created
+    // and applied when each player's bidding starts. 0 = not set (auctions
+    // created before this setting: the minimum bid / player price is used).
+    playerBasePrice: { type: Number, default: 0, min: 0 },
+
+    // Players every team must end up with (e.g. 11). Drives the purse reserve.
+    // 0 = not set: maxPlayersPerTeam is used.
+    requiredPlayersPerTeam: { type: Number, default: 0, min: 0 },
+
     bidIncrement: {
       type: Number,
       required: [true, "Bid increment is required"],

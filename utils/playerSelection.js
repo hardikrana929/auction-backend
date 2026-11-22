@@ -13,6 +13,13 @@ const DEFAULT_SELECTION_MODE = "order";
 const normalizeSelectionMode = (mode) =>
   SELECTION_MODES.includes(mode) ? mode : DEFAULT_SELECTION_MODE;
 
+// Players the admin skipped come back after everyone who has not been skipped
+// yet: only the group with the fewest skips is eligible in order/random mode.
+const leastSkipped = (pool) => {
+  const lowest = Math.min(...pool.map((item) => Number(item.skipCount || 0)));
+  return pool.filter((item) => Number(item.skipCount || 0) === lowest);
+};
+
 const byOrder = (a, b) => {
   const orderDiff = Number(a.auctionOrder || 0) - Number(b.auctionOrder || 0);
   if (orderDiff !== 0) return orderDiff;
@@ -37,8 +44,10 @@ const pickNextPlayer = ({
   if (!pool.length) return { player: null, error: "No more players available" };
 
   switch (normalizeSelectionMode(mode)) {
-    case "random":
-      return { player: pool[randomInt(pool.length)] };
+    case "random": {
+      const eligible = leastSkipped(pool);
+      return { player: eligible[randomInt(eligible.length)] };
+    }
 
     case "manual": {
       const { playerId, auctionNumber } = selection || {};
@@ -66,7 +75,7 @@ const pickNextPlayer = ({
 
     case "order":
     default:
-      return { player: [...pool].sort(byOrder)[0] };
+      return { player: [...leastSkipped(pool)].sort(byOrder)[0] };
   }
 };
 

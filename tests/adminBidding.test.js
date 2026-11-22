@@ -48,3 +48,28 @@ test("buy is disabled for a full squad, inactive team or no bid", () => {
   assert.equal(getBuyEligibility({ team: { status: "inactive", remainingBudget: 1e7 }, amount: 1 }).canBuy, false);
   assert.equal(getBuyEligibility({ team: full, amount: 0, maxPlayersPerTeam: 9 }).canBuy, false);
 });
+
+const purseAuction = { minimumBid: 100000, playerBasePrice: 100000, maxPlayersPerTeam: 15, requiredPlayersPerTeam: 11 };
+
+test("reserve rule: buy is disabled when the bid would leave too little for the rest of the squad", () => {
+  // purse 1 Cr, icon + owner already in squad => max bid 92 Lac
+  const team = { status: "active", remainingBudget: 10000000, players: [1, 2] };
+  const within = getBuyEligibility({ team, amount: 9200000, maxPlayersPerTeam: 15, auction: purseAuction });
+  assert.equal(within.canBuy, true);
+  assert.equal(within.maxBid, 9200000);
+  const over = getBuyEligibility({ team, amount: 9300000, maxPlayersPerTeam: 15, auction: purseAuction });
+  assert.equal(over.canBuy, false);
+  assert.match(over.reason, /reserved for 8 more players/);
+});
+
+test("reserve rule: enough purse but the reserve would be broken", () => {
+  // purse 20 Lac, 3 in squad, 7 more needed after this one: max bid 13 Lac
+  const team = { status: "active", remainingBudget: 2000000, players: [1, 2, 3] };
+  assert.equal(getBuyEligibility({ team, amount: 1300000, maxPlayersPerTeam: 15, auction: purseAuction }).canBuy, true);
+  assert.equal(getBuyEligibility({ team, amount: 1400000, maxPlayersPerTeam: 15, auction: purseAuction }).canBuy, false);
+});
+
+test("opening bid uses the auction base price set at creation", () => {
+  assert.equal(getOpeningBid({ basePrice: 999 }, purseAuction), 100000);
+  assert.equal(getOpeningBid({ basePrice: 500000 }, { minimumBid: 100000 }), 500000); // old auction
+});

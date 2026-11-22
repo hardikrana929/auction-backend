@@ -12,6 +12,7 @@ const {
   raiseBid,
   undoRaise,
   sellPlayer,
+  skipPlayer,
   rollbackSale,
 } = require("../controllers/adminBiddingController");
 
@@ -84,6 +85,14 @@ router.post(
   protectRoute,
   requireAuctionManager("auctionIdBody"),
   sellPlayer,
+);
+
+// Admin skips the player on the block (he comes up again later).
+router.post(
+  "/skip",
+  protectRoute,
+  requireAuctionManager("auctionIdBody"),
+  skipPlayer,
 );
 
 // Admin reverses a wrong sale (budget is returned to the team).

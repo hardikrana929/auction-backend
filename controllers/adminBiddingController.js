@@ -321,21 +321,25 @@ const sellPlayer = async (req, res) => {
         ? Number(latest.amount)
         : getOpeningBid(player, auction);
 
+      // Purse rule: the team must keep enough money to still fill its squad
+      // at the base price (e.g. 8 more players x 1 Lac stays reserved).
       const eligibility = getBuyEligibility({
         team,
         amount,
         maxPlayersPerTeam: auction.maxPlayersPerTeam,
+        auction,
+        player,
       });
       if (!eligibility.canBuy)
         throw fail(`${team.name}: ${eligibility.reason}.`, 409);
 
       // Budget is reduced in ONE conditional update, so concurrent requests
-      // can never push a purse below zero.
+      // can never push a purse below the amount that has to stay reserved.
       const updatedTeam = await Team.findOneAndUpdate(
         {
           _id: team._id,
           status: "active",
-          remainingBudget: { $gte: amount },
+          remainingBudget: { $gte: amount + eligibility.reserve },
         },
         {
           $inc: { remainingBudget: -amount },
@@ -344,7 +348,7 @@ const sellPlayer = async (req, res) => {
         { new: true, session },
       );
       if (!updatedTeam)
-        throw fail(`${team.name}: Not enough budget.`, 409);
+        throw fail(`${team.name}: Not enough budget to buy and keep the reserve.`, 409);
 
       player.status = "sold";
       player.soldTo = updatedTeam._id;
@@ -487,6 +491,84 @@ const sellPlayer = async (req, res) => {
   } catch (error) {
     console.error("sellPlayer error:", error);
     return sendError(res, error, "Unable to sell player.");
+  } finally {
+    await session.endSession();
+  }
+};
+
+/*
+|--------------------------------------------------------------------------
+| SKIP PLAYER  (POST /api/bidding/skip)
+|--------------------------------------------------------------------------
+| The admin passes on the player currently on the block without calling him
+| unsold. He goes back into the pool and comes up again later, after the
+| players who have not been skipped yet. Raised bids are discarded.
+*/
+const skipPlayer = async (req, res) => {
+  const session = await mongoose.startSession();
+  try {
+    const { auctionId, playerId } = req.body;
+    let result;
+
+    await session.withTransaction(async () => {
+      const { auction, player } = await loadLiveContext({
+        auctionId,
+        playerId,
+        session,
+      });
+      if (player.status !== "auctioning")
+        throw fail("This player is not currently being auctioned.");
+
+      await Bid.deleteMany(
+        { auction: auctionId, player: player._id, status: "active" },
+        { session },
+      );
+
+      player.status = "available";
+      player.skipCount = Number(player.skipCount || 0) + 1;
+      player.currentBid = 0;
+      player.currentBidder = null;
+      await player.save({ session });
+
+      await logTransaction({
+        auction: auction._id,
+        player: player._id,
+        team: null,
+        type: "skip",
+        amount: 0,
+        createdBy: userId(req),
+        session,
+      });
+      await AuctionSession.updateOne(
+        { auction: auctionId },
+        { $set: { lastAction: "player_skipped", lastActionAt: new Date() } },
+        { session },
+      );
+
+      result = { player };
+    });
+
+    const io = getIo(req);
+    if (io) {
+      io.to(getAuctionRoom(auctionId)).emit("player:skipped", {
+        auctionId,
+        player: {
+          _id: result.player._id,
+          fullName: result.player.fullName,
+          status: "available",
+        },
+      });
+      emitPublicUpdate(io, auctionId, "skipped");
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Player skipped. He will come up again later.",
+      player: result.player,
+    });
+  } catch (error) {
+    console.error("skipPlayer error:", error);
+    return sendError(res, error, "Unable to skip player.");
   } finally {
     await session.endSession();
   }
@@ -640,4 +722,4 @@ const rollbackSale = async (req, res) => {
   }
 };
 
-module.exports = { raiseBid, undoRaise, sellPlayer, rollbackSale };
+module.exports = { raiseBid, undoRaise, sellPlayer, skipPlayer, rollbackSale };

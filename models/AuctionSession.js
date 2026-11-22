@@ -117,6 +117,8 @@ const auctionSessionSchema = new mongoose.Schema(
         "bid_raised",
         "bid_undone",
         "player_rollback",
+        "player_skipped",
+        "unsold_returned",
       ],
       default: null,
     },

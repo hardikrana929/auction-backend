@@ -19,6 +19,7 @@ const {
   SELECTION_MODES,
 } = require("../utils/playerSelection");
 const { emitPublicUpdate } = require("../socket/auctionSocket");
+const { validatePurseConfig } = require("../utils/purseRules");
 const provisionManager = require("../utils/provisionManager");
 
 const parseBidRules = (value) => {
@@ -67,6 +68,8 @@ const createAuction = asyncHandler(async (req, res) => {
       maxTeams,
       maxPlayersPerTeam,
       playerSelectionMode,
+      playerBasePrice,
+      requiredPlayersPerTeam,
     } = req.body;
 
     if (
@@ -88,7 +91,9 @@ const createAuction = asyncHandler(async (req, res) => {
       minimumBid === undefined ||
       bidIncrement === undefined ||
       maxTeams === undefined ||
-      maxPlayersPerTeam === undefined
+      maxPlayersPerTeam === undefined ||
+      playerBasePrice === undefined ||
+      playerBasePrice === ""
     ) {
       return res.status(400).json({
         success: false,
@@ -175,6 +180,18 @@ const createAuction = asyncHandler(async (req, res) => {
       });
     }
 
+    // Base price every player starts with + squad size used for the purse reserve.
+    const purseError = validatePurseConfig({
+      teamBudget: effectiveTeamBudget,
+      playerBasePrice,
+      minimumBid,
+      requiredPlayersPerTeam,
+      maxPlayersPerTeam,
+    });
+    if (purseError) {
+      return res.status(400).json({ success: false, message: purseError });
+    }
+
     let image = "";
     if (req.file) {
       const result = await uploadToCloudinary(
@@ -201,6 +218,8 @@ const createAuction = asyncHandler(async (req, res) => {
       bidRules: parseBidRules(bidRules),
       maxTeams,
       maxPlayersPerTeam,
+      playerBasePrice: Number(playerBasePrice),
+      requiredPlayersPerTeam: Number(requiredPlayersPerTeam || 0),
       playerSelectionMode: normalizeSelectionMode(playerSelectionMode),
       status: "upcoming",
       createdBy: req.user._id,
@@ -389,7 +408,10 @@ const updateAuction = asyncHandler(async (req, res) => {
     "bidIncrement",
     "maxTeams",
     "maxPlayersPerTeam",
+    "playerBasePrice",
+    "requiredPlayersPerTeam",
   ];
+  const previousBasePrice = Number(auction.playerBasePrice || 0);
   for (const field of numericFields) {
     if (req.body[field] !== undefined) {
       const value = Number(req.body[field]);
@@ -420,6 +442,18 @@ const updateAuction = asyncHandler(async (req, res) => {
     return res
       .status(400)
       .json({ success: false, message: "Bid increment must be at least 1" });
+  // Only validate the purse settings when they are (or were already) in use.
+  if (Number(auction.playerBasePrice) > 0 || req.body.playerBasePrice !== undefined) {
+    const purseError = validatePurseConfig({
+      teamBudget: effectiveBudget,
+      playerBasePrice: auction.playerBasePrice,
+      minimumBid: auction.minimumBid,
+      requiredPlayersPerTeam: auction.requiredPlayersPerTeam,
+      maxPlayersPerTeam: auction.maxPlayersPerTeam,
+    });
+    if (purseError)
+      return res.status(400).json({ success: false, message: purseError });
+  }
   if (
     Number(auction.maxTeams) < 2 ||
     Number(auction.maxTeams) < Number(auction.approvedTeamsCount || 0)
@@ -466,6 +500,17 @@ const updateAuction = asyncHandler(async (req, res) => {
   // a clean field-level 400 via errorMiddleware.js instead of a
   // generic 500.
   await auction.save();
+
+  // A new base price applies to every player who has not been sold yet.
+  if (
+    Number(auction.playerBasePrice) > 0 &&
+    Number(auction.playerBasePrice) !== previousBasePrice
+  ) {
+    await Player.updateMany(
+      { auction: auction._id, status: { $in: ["available", "unsold"] } },
+      { $set: { basePrice: Number(auction.playerBasePrice) } },
+    );
+  }
 
   res.status(200).json({
     success: true,

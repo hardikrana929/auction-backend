@@ -31,3 +31,17 @@ test("empty pool and unknown mode", () => {
   assert.equal(normalizeSelectionMode("weird"), "order");
   assert.equal(pickNextPlayer({ mode: "weird", available: pool }).player._id, "b");
 });
+
+test("skipped players come back after everyone who was not skipped (order + random)", () => {
+  const withSkip = [
+    { _id: "a", auctionOrder: 1, skipCount: 1 },
+    { _id: "b", auctionOrder: 2, skipCount: 0 },
+    { _id: "c", auctionOrder: 3, skipCount: 0 },
+  ];
+  assert.equal(pickNextPlayer({ mode: "order", available: withSkip }).player._id, "b");
+  assert.equal(pickNextPlayer({ mode: "random", available: withSkip, randomInt: () => 0 }).player._id, "b");
+  // once only skipped players are left they are shown again
+  assert.equal(pickNextPlayer({ mode: "order", available: [withSkip[0]] }).player._id, "a");
+  // manual selection can pick a skipped player any time
+  assert.equal(pickNextPlayer({ mode: "manual", available: withSkip, selection: { playerId: "a" } }).player._id, "a");
+});

@@ -1,5 +1,7 @@
 const crypto = require("crypto");
-const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+// Upper-case only and without look-alikes (0/O, 1/I): the code is upper-cased, so
+// a lower-case "o" in the alphabet used to produce an ambiguous "O".
+const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const generateAccessCode = () =>
   Array.from(
     { length: 8 },

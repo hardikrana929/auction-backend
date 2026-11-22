@@ -2,6 +2,7 @@ const Auction = require("../models/Auction");
 const Player = require("../models/Player");
 
 const asyncHandler = require("../utils/asyncHandler");
+const { reserveAuctionNumbers } = require("../utils/playerNumbers");
 const {
   uploadToCloudinary,
   deleteFromCloudinary,
@@ -206,8 +207,11 @@ const submitPublicRegistration = asyncHandler(async (req, res) => {
       uploadedPublicId = uploaded.public_id;
     }
 
+    const auctionNumber = await reserveAuctionNumbers(auction._id, 1);
+
     const player = await Player.create({
       auction: auction._id,
+      auctionNumber,
       ...data,
       photo,
       currentBid: 0,

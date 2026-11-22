@@ -1,4 +1,4 @@
-const { parseAmount } = require("./amount");
+const { getAuctionBasePrice } = require("./purseRules");
 
 /**
  * Excel import of players.
@@ -28,8 +28,7 @@ const COLUMNS = [
   { key: "lastName", header: "Last Name", required: true, example: "Sharma", note: "Letters only" },
   { key: "villageTown", header: "Village/Town", required: true, example: "Rajkot" },
   { key: "role", header: "Role", required: true, example: "Batsman", options: ROLES },
-  { key: "basePrice", header: "Base Price", required: false, example: 100000, note: "Rupees. 100000, 1 Lac or 50K all work. Blank = auction minimum bid" },
-  { key: "contactNo", header: "Contact No", required: false, example: "9876543210", note: "10 digits" },
+  { key: "contactNo", header: "Contact No", required: true, example: "9876543210", note: "10 digits (mobile number)" },
   { key: "whatsappNo", header: "WhatsApp No", required: false, example: "9876543210", note: "10 digits" },
   { key: "age", header: "Age", required: false, example: 24, note: "10 to 60" },
   { key: "gender", header: "Gender", required: false, example: "Male", options: GENDERS },
@@ -59,8 +58,6 @@ const HEADER_LOOKUP = (() => {
     city: "villageTown",
     villagetown: "villageTown",
     playerrole: "role",
-    baseprice: "basePrice",
-    price: "basePrice",
     contact: "contactNo",
     contactnumber: "contactNo",
     mobile: "contactNo",
@@ -125,23 +122,12 @@ const normalizePlayerRow = (raw, auction) => {
   if (!text(raw.role)) errors.push("Role is required");
   else if (!role) errors.push(`Role must be one of: ${ROLES.join(", ")}`);
 
-  const minimumBid = Number(auction?.minimumBid || 0);
-  const budget = Number(auction?.teamBudget ?? auction?.startingBudget ?? 0);
-  let basePrice = minimumBid;
-  if (text(raw.basePrice) !== "") {
-    basePrice = parseAmount(
-      typeof raw.basePrice === "number" ? raw.basePrice : text(raw.basePrice),
-    );
-    if (!Number.isFinite(basePrice) || basePrice <= 0)
-      errors.push("Base Price is not a valid amount");
-    else if (basePrice < minimumBid)
-      errors.push(`Base Price cannot be below the minimum bid (${minimumBid})`);
-    else if (budget > 0 && basePrice > budget)
-      errors.push(`Base Price cannot exceed the team budget (${budget})`);
-  }
+  // Base price is not in the file: every player gets the auction's base price.
+  const basePrice = getAuctionBasePrice(auction);
 
   const contactNo = digits(raw.contactNo);
-  if (contactNo && !PHONE.test(contactNo)) errors.push("Contact No must be 10 digits");
+  if (!contactNo) errors.push("Contact No is required");
+  else if (!PHONE.test(contactNo)) errors.push("Contact No must be 10 digits");
   const whatsappNo = digits(raw.whatsappNo);
   if (whatsappNo && !PHONE.test(whatsappNo)) errors.push("WhatsApp No must be 10 digits");
 

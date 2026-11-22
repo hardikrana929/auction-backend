@@ -54,10 +54,19 @@ const planCategoryChange = (player, requested = {}) => {
   if (!teamId)
     return { error: "Select the team this icon player / team owner belongs to" };
 
+  // Once assigned to a team, an icon player / team owner stays with that team
+  // and cannot be given to another one. To change it, first make the player an
+  // "Auction player" again (which frees him), then assign the new team.
+  if (currentCategory !== "auction" && currentTeam && currentTeam !== teamId)
+    return {
+      error:
+        "This icon player / team owner is already assigned to a team and cannot be moved to another. Change the type to Auction player first.",
+    };
+
   const alreadyThere = currentCategory !== "auction" && currentTeam === teamId;
   return {
     changes: { category, status: "retained", team: teamId },
-    pullFromTeam: currentTeam && currentTeam !== teamId ? currentTeam : null,
+    pullFromTeam: null,
     pushToTeam: alreadyThere ? null : teamId,
   };
 };

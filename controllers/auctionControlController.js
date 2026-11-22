@@ -4,6 +4,9 @@ const Auction = require("../models/Auction");
 const Player = require("../models/Player");
 const AuctionSession = require("../models/AuctionSession");
 const AuctionRegistration = require("../models/AuctionRegistration");
+const Team = require("../models/Team");
+const { getAuctionBasePrice, getRequiredPlayers } = require("../utils/purseRules");
+const { shouldReturnUnsold } = require("../utils/unsoldReturn");
 const { emitPublicUpdate } = require("../socket/auctionSocket");
 const {
   pickNextPlayer,
@@ -527,16 +530,71 @@ const startNextPlayer = async (req, res) => {
     // The auction's selection mode decides who comes next:
     //   order  -> lowest auctionOrder, manual -> the player the admin chose
     //   (playerId / auctionNumber in the request), random -> any available one.
-    const availablePool = await Player.find({
-      auction: auctionId,
-      status: "available",
-    })
-      .select("_id auctionOrder auctionNumber createdAt")
-      .lean()
-      .session(session);
+    const loadAvailablePool = () =>
+      Player.find({ auction: auctionId, status: "available" })
+        .select("_id auctionOrder auctionNumber createdAt skipCount")
+        .lean()
+        .session(session);
+
+    let availablePool = await loadAvailablePool();
+
+    // Every player has been through the auction. If some team still has no
+    // full squad, the unsold players come back instead of ending the auction.
+    let unsoldReturned = 0;
+    if (availablePool.length === 0) {
+      const unsoldCount = await Player.countDocuments({
+        auction: auctionId,
+        status: "unsold",
+      }).session(session);
+
+      if (unsoldCount > 0) {
+        const approved = await AuctionRegistration.find({
+          auction: auctionId,
+          status: "approved",
+        })
+          .select("team")
+          .lean()
+          .session(session);
+        const teams = await Team.find({ _id: { $in: approved.map((r) => r.team) } })
+          .select("players status")
+          .lean()
+          .session(session);
+
+        if (
+          shouldReturnUnsold({
+            availableCount: 0,
+            unsoldCount,
+            teams,
+            requiredPlayers: getRequiredPlayers(auction),
+          })
+        ) {
+          await Player.updateMany(
+            { auction: auctionId, status: "unsold" },
+            { $set: { status: "available", skipCount: 0 } },
+            { session },
+          );
+          await AuctionSession.updateOne(
+            { auction: auctionId },
+            { $inc: { playersUnsold: -unsoldCount, playersCompleted: -unsoldCount } },
+            { session },
+          );
+          unsoldReturned = unsoldCount;
+          availablePool = await loadAvailablePool();
+        }
+      }
+    }
+
+    const hasManualSelection = Boolean(
+      req.body.playerId || req.body.auctionNumber,
+    );
 
     const picked = pickNextPlayer({
-      mode: auction.playerSelectionMode,
+      // After unsold players return, manual mode without a choice simply
+      // continues in order.
+      mode:
+        unsoldReturned && !hasManualSelection
+          ? "order"
+          : auction.playerSelectionMode,
       available: availablePool,
       selection: {
         playerId: req.body.playerId,
@@ -557,6 +615,10 @@ const startNextPlayer = async (req, res) => {
     // ------------------------------------------
 
     nextPlayer.status = "auctioning";
+
+    // The base price comes from the auction (set when it was created) and is
+    // applied now, when bidding on this player starts.
+    nextPlayer.basePrice = getAuctionBasePrice(auction, nextPlayer);
 
     nextPlayer.currentBid = nextPlayer.basePrice;
 
@@ -642,7 +704,10 @@ const startNextPlayer = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: "Next player started successfully",
+      message: unsoldReturned
+        ? `${unsoldReturned} unsold player(s) are back in the auction`
+        : "Next player started successfully",
+      unsoldReturned,
       data: {
         player: nextPlayer,
         auctionSession,

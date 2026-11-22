@@ -6,6 +6,7 @@ const Team = require("../models/Team");
 const AuctionSession = require("../models/AuctionSession");
 const { reserveAuctionNumbers } = require("../utils/playerNumbers");
 const { planCategoryChange } = require("../utils/playerCategory");
+const { getAuctionBasePrice } = require("../utils/purseRules");
 
 const {
   uploadToCloudinary,
@@ -39,17 +40,30 @@ const createPlayer = async (req, res) => {
       specialization,
       experience,
       bio,
-      basePrice,
       auctionOrder,
     } = req.body;
 
-    // REQUIRED FIELDS
+    // REQUIRED FIELDS (the public registration form requires exactly the same
+    // fields - see utils/playerFields.js)
 
-    if (!auctionId || !fullName || !lastName || !villageTown || !role) {
+    if (
+      !auctionId ||
+      !fullName ||
+      !lastName ||
+      !contactNo ||
+      !villageTown ||
+      !role
+    ) {
       return res.status(400).json({
         success: false,
         message:
-          "Auction, full name, last name, village/town and role are required",
+          "First name, last name, mobile number, village/town and role are required",
+      });
+    }
+    if (!/^\d{10}$/.test(String(contactNo))) {
+      return res.status(400).json({
+        success: false,
+        message: "Contact number must contain exactly 10 digits.",
       });
     }
 
@@ -97,36 +111,9 @@ const createPlayer = async (req, res) => {
       });
     }
 
-    // BASE PRICE
-
-    const playerBasePrice =
-      basePrice !== undefined ? Number(basePrice) : auction.minimumBid;
-
-    if (isNaN(playerBasePrice) || playerBasePrice <= 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Base price must be greater than 0",
-      });
-    }
-
-    if (
-      playerBasePrice > Number(auction.teamBudget ?? auction.startingBudget)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: `Player base price cannot exceed the team budget of ${auction.teamBudget ?? auction.startingBudget}`,
-      });
-    }
-
-    // Player cannot have base price
-    // below auction minimum bid
-
-    if (playerBasePrice < auction.minimumBid) {
-      return res.status(400).json({
-        success: false,
-        message: `Player base price cannot be lower than auction minimum bid of ${auction.minimumBid}`,
-      });
-    }
+    // BASE PRICE: not entered per player. It comes from the auction (set when
+    // the auction was created) and is applied again when bidding starts.
+    const playerBasePrice = getAuctionBasePrice(auction);
 
     // UPLOAD PHOTO TO CLOUDINARY
     let photoData = {
@@ -358,19 +345,13 @@ const updatePlayer = async (req, res) => {
     const lockedPlayer = ["auctioning", "sold"].includes(player.status);
     if (
       lockedPlayer &&
-      ["basePrice", "auctionOrder"].some((key) => req.body[key] !== undefined)
+      req.body.auctionOrder !== undefined &&
+      Number(req.body.auctionOrder) !== Number(player.auctionOrder)
     ) {
-      const changed =
-        (req.body.basePrice !== undefined &&
-          Number(req.body.basePrice) !== Number(player.basePrice)) ||
-        (req.body.auctionOrder !== undefined &&
-          Number(req.body.auctionOrder) !== Number(player.auctionOrder));
-      if (changed) {
-        return res.status(400).json({
-          success: false,
-          message: `Base price and order cannot be changed while the player is ${player.status}`,
-        });
-      }
+      return res.status(400).json({
+        success: false,
+        message: `Order cannot be changed while the player is ${player.status}`,
+      });
     }
 
     // PERSONAL INFORMATION
@@ -457,33 +438,6 @@ const updatePlayer = async (req, res) => {
 
     if (req.body.bio !== undefined) {
       player.bio = req.body.bio;
-    }
-
-    // BASE PRICE
-
-    if (req.body.basePrice !== undefined) {
-      const newBasePrice = Number(req.body.basePrice);
-
-      if (isNaN(newBasePrice) || newBasePrice <= 0) {
-        return res.status(400).json({
-          success: false,
-          message: "Base price must be greater than 0",
-        });
-      }
-
-      if (newBasePrice < auction.minimumBid) {
-        return res.status(400).json({
-          success: false,
-          message: `Base price cannot be lower than auction minimum bid of ${auction.minimumBid}`,
-        });
-      }
-      if (newBasePrice > Number(auction.teamBudget ?? auction.startingBudget)) {
-        return res.status(400).json({
-          success: false,
-          message: `Base price cannot exceed the team budget of ${auction.teamBudget ?? auction.startingBudget}`,
-        });
-      }
-      player.basePrice = newBasePrice;
     }
 
     // AUCTION ORDER

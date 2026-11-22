@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const Auction = require("../models/Auction");
 const AuctionSession = require("../models/AuctionSession");
 const Bid = require("../models/Bid");
+const Team = require("../models/Team");
 const asyncHandler = require("../utils/asyncHandler");
 const { getOpeningBid } = require("../utils/adminBidding");
 
@@ -94,6 +95,13 @@ const getPublicLiveState = asyncHandler(async (req, res) => {
   const phase = resolvePhase({ auction, session, player });
 
   let currentBid = 0;
+  let soldTo = null;
+  if (player && phase === "sold" && player.soldTo) {
+    // The live screen announces "Sold to <team>". Only the team's name and
+    // logo are exposed, never budgets or owners.
+    const team = await Team.findById(player.soldTo).select("name logo").lean();
+    if (team) soldTo = { name: team.name, logo: team.logo?.url || team.logo || "" };
+  }
   if (player && phase === "bidding") {
     const latest = await Bid.findOne({
       auction: auction._id,
@@ -124,6 +132,7 @@ const getPublicLiveState = asyncHandler(async (req, res) => {
       ? toPublicPlayer(player)
       : null,
     currentBid,
+    soldTo,
     updatedAt: new Date().toISOString(),
   });
 });

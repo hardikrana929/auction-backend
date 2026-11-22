@@ -65,6 +65,7 @@ stub("models/Bid.js", {
   create: async (docs) => docs.map((d) => { const b = { _id: oid(), createdAt: new Date(), status: "active", ...d }; db.bids.push(b); return b; }),
   findOne: (f) => q(() => [...db.bids].filter((b) => b.status === f.status).reverse()[0] || null),
   deleteOne: async ({ _id }) => { db.bids = db.bids.filter((b) => !same(b._id, _id)); },
+  deleteMany: async (f) => { db.bids = db.bids.filter((b) => b.status !== f.status); },
   updateOne: async ({ _id }, u) => Object.assign(db.bids.find((b) => same(b._id, _id)), u.$set),
   updateMany: async (f, u) => db.bids.filter((b) => b.status === f.status && (!f._id || !same(b._id, f._id.$ne))).forEach((b) => Object.assign(b, u.$set)),
 });
@@ -72,18 +73,18 @@ stub("utils/notify.js", { logTransaction: async (d) => db.tx.push(d), getAuction
 stub("socket/auctionSocket.js", { getAuctionRoom: (id) => `auction:${id}`, emitPublicUpdate: () => {} });
 mongoose.startSession = async () => ({ withTransaction: async (fn) => fn(), endSession: async () => {} });
 
-const { raiseBid, undoRaise, sellPlayer, rollbackSale } = require("../controllers/adminBiddingController");
+const { raiseBid, undoRaise, sellPlayer, skipPlayer, rollbackSale } = require("../controllers/adminBiddingController");
 
 const res = () => { const r = { code: 200 }; r.status = (c) => ((r.code = c), r); r.json = (b) => ((r.body = b), r); return r; };
 const call = async (fn, body) => { const r = res(); await fn({ body, user: { _id: oid() }, app: { get: () => null } }, r); return r; };
 
-function seed({ budget = 1_000_000, other = false } = {}) {
+function seed({ budget = 1_000_000, other = false, auctionExtra = {}, squad = 0 } = {}) {
   const auctionId = oid();
-  db.auction = { _id: auctionId, status: "live", minimumBid: 100000, bidIncrement: 50000, maxPlayersPerTeam: 2, bidRules: [{ upTo: null, increment: 50000 }] };
+  db.auction = { _id: auctionId, status: "live", minimumBid: 100000, bidIncrement: 50000, maxPlayersPerTeam: 2, bidRules: [{ upTo: null, increment: 50000 }], ...auctionExtra };
   db.session = { isPaused: false, playersSold: 0, playersCompleted: 0 };
   db.player = { _id: oid(), auction: auctionId, status: "auctioning", basePrice: 100000, currentBid: 100000, auctionOrder: 1, save: async () => {} };
   db.other = other ? { _id: oid(), status: "auctioning" } : null;
-  db.teams = ["A", "B"].map((n) => ({ _id: oid(), auction: auctionId, name: n, status: "active", remainingBudget: budget, players: [] }));
+  db.teams = ["A", "B"].map((n) => ({ _id: oid(), auction: auctionId, name: n, status: "active", remainingBudget: budget, players: new Array(squad).fill(0).map(() => oid()) }));
   db.regs = db.teams.map((t) => ({ team: t._id, status: "approved" }));
   db.bids = []; db.tx = [];
   return { auctionId: String(auctionId), playerId: String(db.player._id), A: db.teams[0], B: db.teams[1] };
@@ -175,4 +176,53 @@ test("paused auction blocks raise and buy", async () => {
   db.session.isPaused = true;
   assert.equal((await call(raiseBid, s)).code, 409);
   assert.equal((await call(sellPlayer, { ...s, teamId: String(s.A._id) })).code, 409);
+});
+
+test("reserve rule: a team cannot buy at a price that leaves too little for the rest of its squad", async () => {
+  // purse 10 Lac, squad of 11 required, icon + owner already there:
+  // after this player 8 more are needed => 8 Lac reserved => max bid 2 Lac
+  const s = seed({ budget: 1_000_000, squad: 2, auctionExtra: { playerBasePrice: 100000, requiredPlayersPerTeam: 11, maxPlayersPerTeam: 15 } });
+  await call(raiseBid, s); // 150000
+  await call(raiseBid, s); // 200000  (== max bid)
+  let r = await call(sellPlayer, { ...s, teamId: String(s.A._id) });
+  assert.equal(r.code, 200, JSON.stringify(r.body));
+  assert.equal(s.A.remainingBudget, 800000);
+});
+
+test("reserve rule: buy is refused above the max bid and the purse is untouched", async () => {
+  const s = seed({ budget: 1_000_000, squad: 2, auctionExtra: { playerBasePrice: 100000, requiredPlayersPerTeam: 11, maxPlayersPerTeam: 15 } });
+  await call(raiseBid, s); await call(raiseBid, s); await call(raiseBid, s); // 250000 > 200000
+  const r = await call(sellPlayer, { ...s, teamId: String(s.A._id) });
+  assert.equal(r.code, 409);
+  assert.match(r.body.message, /reserved for 8 more players/);
+  assert.equal(s.A.remainingBudget, 1_000_000);
+  assert.equal(db.player.status, "auctioning");
+});
+
+test("reserve shrinks as the squad fills: a team with a nearly full squad can spend its whole purse", async () => {
+  const s = seed({ budget: 300000, squad: 10, auctionExtra: { playerBasePrice: 100000, requiredPlayersPerTeam: 11, maxPlayersPerTeam: 15 } });
+  await call(raiseBid, s); await call(raiseBid, s); await call(raiseBid, s); await call(raiseBid, s); // 300000
+  const r = await call(sellPlayer, { ...s, teamId: String(s.A._id) });
+  assert.equal(r.code, 200, JSON.stringify(r.body));
+  assert.equal(s.A.remainingBudget, 0);
+});
+
+test("skip puts the player back in the pool, drops his bids and counts the skip", async () => {
+  const s = seed();
+  await call(raiseBid, s); await call(raiseBid, s);
+  assert.equal(db.bids.length, 2);
+  const r = await call(skipPlayer, s);
+  assert.equal(r.code, 200, JSON.stringify(r.body));
+  assert.equal(db.player.status, "available");
+  assert.equal(db.player.skipCount, 1);
+  assert.equal(db.player.currentBid, 0);
+  assert.equal(db.bids.length, 0);
+  assert.equal(db.session.playersSold, 0); // a skip is not a result
+  assert.equal(db.session.playersCompleted, 0);
+});
+
+test("only the player on the block can be skipped", async () => {
+  const s = seed();
+  db.player.status = "available";
+  assert.equal((await call(skipPlayer, s)).code, 400);
 });

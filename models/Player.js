@@ -119,11 +119,17 @@ const playerSchema = new mongoose.Schema(
 
     // AUCTION INFORMATION
 
+    // Copied from the auction's base price (set when the auction is created)
+    // and re-applied when this player's bidding starts. Not entered per player.
     basePrice: {
       type: Number,
-      required: [true, "Base price is required"],
+      default: 0,
       min: [0, "Base price cannot be negative"],
     },
+
+    // Times the admin skipped this player. Skipped players come back later
+    // (after everyone who has not been skipped yet).
+    skipCount: { type: Number, default: 0, min: 0 },
 
     currentBid: {
       type: Number,

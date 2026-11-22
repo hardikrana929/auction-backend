@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { getAuctionBasePrice } = require("./purseRules");
 
 const ROLES = ["Batsman", "Bowler", "All Rounder", "Wicket Keeper"];
 const GENDERS = ["Male", "Female", "Other"];
@@ -77,8 +78,11 @@ const optionalEnum = (value, allowed, label, fallback) => {
  * Only an explicit allow-list of fields is ever copied, so a visitor can never
  * set auction-controlled fields (status, bids, sold team, auction, order...).
  *
- * Base price is NOT chosen by the visitor: it starts at the auction's minimum
- * bid and the organiser can raise it later from Player Management.
+ * Base price is NOT chosen by the visitor: every player gets the base price
+ * the organiser set when creating the auction.
+ *
+ * Required fields = REQUIRED_PLAYER_FIELDS (the same ones the admin
+ * "create player" form requires).
  *
  * @returns {{ error: string } | { data: object }}
  */
@@ -93,7 +97,7 @@ const validatePublicPlayerInput = (body = {}, auction = {}) => {
   if (!fullName || !lastName || !villageTown || !body.role || !contactNo) {
     return {
       error:
-        "First name, last name, village/town, role and contact number are required.",
+        "First name, last name, mobile number, village/town and role are required.",
     };
   }
   if (
@@ -160,8 +164,7 @@ const validatePublicPlayerInput = (body = {}, auction = {}) => {
     };
   }
 
-  const minimumBid = Number(auction.minimumBid);
-  const basePrice = Number.isFinite(minimumBid) && minimumBid > 0 ? minimumBid : 1;
+  const basePrice = getAuctionBasePrice(auction) || 1;
   const budget = Number(auction.teamBudget ?? auction.startingBudget);
   if (Number.isFinite(budget) && basePrice > budget) {
     return {
