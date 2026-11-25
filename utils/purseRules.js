@@ -2,7 +2,7 @@
  * Purse (budget) rules.
  *
  * A team must always be able to afford a full squad. Example:
- *   purse 1 Cr, squad of 11, base price 1 Lac, icon player + owner already in
+ *   purse 1 Cr, squad of 11, opening bid 1 Lac, icon player + owner already in
  *   the squad (2 players). Buying the next player leaves 8 more to buy, so
  *   8 x 1 Lac = 8 Lac stays reserved and the most that team can pay is
  *   1 Cr - 8 Lac = 92 Lac. Every purchase lowers the purse and the number of
@@ -12,17 +12,14 @@
 const rupees = (value) => `₹${Number(value || 0).toLocaleString("en-IN")}`;
 
 /**
- * The base price every player starts with. It is set once, when the auction
- * is created. Auctions created before that setting existed fall back to the
- * player's own base price / the minimum bid, so they keep working.
+ * The price every player starts bidding at = the auction's "Minimum opening
+ * bid", chosen when the auction is created. Change it there and it applies to
+ * all players. (The player's own stored base price is only a fallback for an
+ * auction that somehow has no opening bid.)
  */
 const getAuctionBasePrice = (auction, player) => {
-  const fromAuction = Number(auction?.playerBasePrice || 0);
-  if (fromAuction > 0) return fromAuction;
-  return Math.max(
-    Number(player?.basePrice || 0),
-    Number(auction?.minimumBid || 0),
-  );
+  const opening = Number(auction?.minimumBid || 0);
+  return opening > 0 ? opening : Number(player?.basePrice || 0);
 };
 
 /** Players a team has to have in its squad (11 in a cricket team). */
@@ -60,19 +57,16 @@ const computePurseLimits = ({
 /** Sanity check of the purse settings chosen when an auction is created/edited. */
 const validatePurseConfig = ({
   teamBudget,
-  playerBasePrice,
   minimumBid,
   requiredPlayersPerTeam,
   maxPlayersPerTeam,
 }) => {
   const budget = Number(teamBudget);
-  const base = Number(playerBasePrice);
+  const base = Number(minimumBid); // the opening bid is the starting price
   if (!Number.isFinite(base) || base <= 0)
-    return "Player base price must be greater than 0";
-  if (base < Number(minimumBid || 0))
-    return "Player base price cannot be lower than the minimum bid";
+    return "Minimum opening bid must be greater than 0";
   if (base > budget)
-    return "Player base price cannot exceed the total budget per team";
+    return "Minimum opening bid cannot exceed the total budget per team";
 
   const required = Number(requiredPlayersPerTeam || 0);
   if (required) {
@@ -81,7 +75,7 @@ const validatePurseConfig = ({
     if (required > Number(maxPlayersPerTeam))
       return "Players required per team cannot exceed the maximum players per team";
     if (required * base > budget)
-      return `Budget is too low: ${required} players at ${rupees(base)} need ${rupees(required * base)}, but the team budget is ${rupees(budget)}`;
+      return `Budget is too low: ${required} players at the opening bid of ${rupees(base)} need ${rupees(required * base)}, but the team budget is ${rupees(budget)}`;
   }
   return null;
 };

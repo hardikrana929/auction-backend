@@ -4,6 +4,8 @@ const { generatePassword, generateUsername } = require("../utils/credentials");
 const User = require("../models/User");
 const Auction = require("../models/Auction");
 const generateToken = require("../utils/generateToken");
+const jwt = require("jsonwebtoken");
+const { isWithinRefreshGrace } = require("../utils/sessionRefresh");
 const { sendPasswordResetOtpEmail } = require("../utils/emailService");
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -132,6 +134,43 @@ const loginUser = async (req, res) => {
     });
   } catch (error) {
     console.error("Login Error:", error);
+    return res.status(500).json({ success: false, message: "Server Error" });
+  }
+};
+
+// POST /api/auth/refresh  { token }
+// Swaps a (possibly just-expired) token for a fresh one so people stay logged
+// in between visits. Revoked sessions (logout / password reset bump
+// tokenVersion) and disabled accounts are refused.
+const refreshSession = async (req, res) => {
+  try {
+    const { token } = req.body || {};
+    if (!token || typeof token !== "string")
+      return res.status(401).json({ success: false, message: "Authentication required" });
+
+    let decoded;
+    try {
+      decoded = jwt.verify(token, process.env.JWT_SECRET, { ignoreExpiration: true });
+    } catch {
+      return res.status(401).json({ success: false, message: "Invalid authentication token" });
+    }
+
+    if (!isWithinRefreshGrace({ exp: decoded.exp }))
+      return res.status(401).json({ success: false, message: "Session expired. Please log in again." });
+
+    const user = await User.findById(decoded.id);
+    if (!user || Number(decoded.tv || 0) !== Number(user.tokenVersion || 0))
+      return res.status(401).json({ success: false, message: "Invalid authentication token" });
+    if (!user.isActive)
+      return res.status(403).json({ success: false, message: "User is not active." });
+
+    return res.status(200).json({
+      success: true,
+      token: generateToken(user),
+      user: publicUser(user),
+    });
+  } catch (error) {
+    console.error("Refresh Session Error:", error);
     return res.status(500).json({ success: false, message: "Server Error" });
   }
 };
@@ -549,6 +588,7 @@ const logout = async (req, res) => {
 };
 
 module.exports = {
+  refreshSession,
   auctionLogin,
   createAdmin,
   logout,

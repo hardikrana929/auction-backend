@@ -237,15 +237,22 @@ const getPlayersByAuction = async (req, res) => {
       .populate("soldTo", "name logo")
       .populate("team", "name logo")
       .sort({ auctionOrder: 1, createdAt: 1 });
-    const safePlayers =
-      req.user?.role === "admin" || req.user?.role === "auction_manager"
-        ? players
-        : players.map((item) => {
-            const value = item.toObject();
-            delete value.contactNo;
-            delete value.whatsappNo;
-            return value;
-          });
+    const isManager =
+      req.user?.role === "admin" || req.user?.role === "auction_manager";
+    // Players not sold yet always show the auction's base price, so the list
+    // can never disagree with the price bidding will start at.
+    const showAuctionPrice = (value) =>
+      ["available", "unsold"].includes(value.status)
+        ? { ...value, basePrice: getAuctionBasePrice(auction, value) }
+        : value;
+    const safePlayers = players.map((item) => {
+      const value = showAuctionPrice(item.toObject());
+      if (!isManager) {
+        delete value.contactNo;
+        delete value.whatsappNo;
+      }
+      return value;
+    });
     res
       .status(200)
       .json({ success: true, count: safePlayers.length, players: safePlayers });

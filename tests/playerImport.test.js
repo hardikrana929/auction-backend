@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { REQUIRED_PLAYER_FIELDS } = require("../utils/playerFields");
 const { parsePlayerRows, mapHeaders, duplicateKey, COLUMNS, MAX_IMPORT_ROWS } = require("../utils/playerImport");
 
-const auction = { minimumBid: 100000, playerBasePrice: 150000, teamBudget: 10000000 };
+const auction = { minimumBid: 150000, teamBudget: 10000000 };
 const header = ["First Name", "Last Name", "Village/Town", "Role", "Contact No"];
 
 test("format has 5 required columns and no base price column", () => {

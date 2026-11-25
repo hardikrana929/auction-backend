@@ -33,10 +33,11 @@ test("max bid never goes below zero", () => {
   assert.equal(computePurseLimits({ remainingBudget: 3 * LAC, squadCount: 0, requiredPlayers: 11, basePrice: LAC }).maxBid, 0);
 });
 
-test("auction base price wins; old auctions fall back to player price / minimum bid", () => {
-  assert.equal(getAuctionBasePrice({ playerBasePrice: 200000, minimumBid: 100000 }, { basePrice: 500000 }), 200000);
-  assert.equal(getAuctionBasePrice({ minimumBid: 100000 }, { basePrice: 500000 }), 500000);
+test("the opening bid is every player's starting price", () => {
+  assert.equal(getAuctionBasePrice({ minimumBid: 200000 }, { basePrice: 500000 }), 200000);
   assert.equal(getAuctionBasePrice({ minimumBid: 100000 }, {}), 100000);
+  // only if an auction has no opening bid at all does the player's stored price count
+  assert.equal(getAuctionBasePrice({}, { basePrice: 500000 }), 500000);
 });
 
 test("required players defaults to the max squad size", () => {
@@ -44,12 +45,11 @@ test("required players defaults to the max squad size", () => {
   assert.equal(getRequiredPlayers({ maxPlayersPerTeam: 15 }), 15);
 });
 
-test("purse config validation", () => {
-  const ok = { teamBudget: CR, playerBasePrice: LAC, minimumBid: LAC, requiredPlayersPerTeam: 11, maxPlayersPerTeam: 15 };
+test("purse config validation (the opening bid is the starting price)", () => {
+  const ok = { teamBudget: CR, minimumBid: LAC, requiredPlayersPerTeam: 11, maxPlayersPerTeam: 15 };
   assert.equal(validatePurseConfig(ok), null);
-  assert.match(validatePurseConfig({ ...ok, playerBasePrice: 0 }), /greater than 0/);
-  assert.match(validatePurseConfig({ ...ok, playerBasePrice: 50000 }), /minimum bid/);
-  assert.match(validatePurseConfig({ ...ok, playerBasePrice: 2 * CR }), /exceed/);
+  assert.match(validatePurseConfig({ ...ok, minimumBid: 0 }), /greater than 0/);
+  assert.match(validatePurseConfig({ ...ok, minimumBid: 2 * CR }), /exceed/);
   assert.match(validatePurseConfig({ ...ok, requiredPlayersPerTeam: 16 }), /cannot exceed/);
   assert.match(validatePurseConfig({ ...ok, teamBudget: 5 * LAC }), /too low/);
 });

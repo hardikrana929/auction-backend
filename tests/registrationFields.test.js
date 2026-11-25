@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { validatePublicPlayerInput } = require("../utils/playerRegistration");
 const { REQUIRED_PLAYER_FIELDS } = require("../utils/playerFields");
 
-const auction = { minimumBid: 100000, playerBasePrice: 150000, teamBudget: 10000000 };
+const auction = { minimumBid: 150000, teamBudget: 10000000 };
 const body = {
   fullName: "Rohit", lastName: "Sharma", contactNo: "9876543210",
   villageTown: "Rajkot", role: "Batsman",
@@ -17,7 +17,7 @@ test("registration requires exactly the same fields as the create-player form", 
   }
 });
 
-test("registration never takes a base price from the visitor; it comes from the auction", () => {
+test("registration never takes a price from the visitor; the auction's opening bid is used", () => {
   const r = validatePublicPlayerInput({ ...body, basePrice: 1 }, auction);
   assert.equal(r.data.basePrice, 150000);
 });

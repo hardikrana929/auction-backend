@@ -181,7 +181,7 @@ test("paused auction blocks raise and buy", async () => {
 test("reserve rule: a team cannot buy at a price that leaves too little for the rest of its squad", async () => {
   // purse 10 Lac, squad of 11 required, icon + owner already there:
   // after this player 8 more are needed => 8 Lac reserved => max bid 2 Lac
-  const s = seed({ budget: 1_000_000, squad: 2, auctionExtra: { playerBasePrice: 100000, requiredPlayersPerTeam: 11, maxPlayersPerTeam: 15 } });
+  const s = seed({ budget: 1_000_000, squad: 2, auctionExtra: { minimumBid: 100000, requiredPlayersPerTeam: 11, maxPlayersPerTeam: 15 } });
   await call(raiseBid, s); // 150000
   await call(raiseBid, s); // 200000  (== max bid)
   let r = await call(sellPlayer, { ...s, teamId: String(s.A._id) });
@@ -190,7 +190,7 @@ test("reserve rule: a team cannot buy at a price that leaves too little for the 
 });
 
 test("reserve rule: buy is refused above the max bid and the purse is untouched", async () => {
-  const s = seed({ budget: 1_000_000, squad: 2, auctionExtra: { playerBasePrice: 100000, requiredPlayersPerTeam: 11, maxPlayersPerTeam: 15 } });
+  const s = seed({ budget: 1_000_000, squad: 2, auctionExtra: { minimumBid: 100000, requiredPlayersPerTeam: 11, maxPlayersPerTeam: 15 } });
   await call(raiseBid, s); await call(raiseBid, s); await call(raiseBid, s); // 250000 > 200000
   const r = await call(sellPlayer, { ...s, teamId: String(s.A._id) });
   assert.equal(r.code, 409);
@@ -200,7 +200,7 @@ test("reserve rule: buy is refused above the max bid and the purse is untouched"
 });
 
 test("reserve shrinks as the squad fills: a team with a nearly full squad can spend its whole purse", async () => {
-  const s = seed({ budget: 300000, squad: 10, auctionExtra: { playerBasePrice: 100000, requiredPlayersPerTeam: 11, maxPlayersPerTeam: 15 } });
+  const s = seed({ budget: 300000, squad: 10, auctionExtra: { minimumBid: 100000, requiredPlayersPerTeam: 11, maxPlayersPerTeam: 15 } });
   await call(raiseBid, s); await call(raiseBid, s); await call(raiseBid, s); await call(raiseBid, s); // 300000
   const r = await call(sellPlayer, { ...s, teamId: String(s.A._id) });
   assert.equal(r.code, 200, JSON.stringify(r.body));

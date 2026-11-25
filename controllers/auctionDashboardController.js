@@ -110,6 +110,7 @@ const getControlDashboard = asyncHandler(async (req, res) => {
       // Purse rule: money that must stay for the rest of the squad, and the
       // most this team may pay for the player on the block.
       reserve: limits.reserve,
+      slotsAfter: limits.slotsAfter,
       maxBid: limits.maxBid,
       slotsNeeded: Math.max(0, requiredPlayers - (team.players || []).length),
       balanceAfter: onTheBlock
@@ -151,7 +152,7 @@ const getControlDashboard = asyncHandler(async (req, res) => {
       teamBudget: auction.teamBudget ?? auction.startingBudget,
       maxPlayersPerTeam: auction.maxPlayersPerTeam,
       playerSelectionMode: normalizeSelectionMode(auction.playerSelectionMode),
-      playerBasePrice: basePrice,
+      openingBid: basePrice,
       requiredPlayersPerTeam: requiredPlayers,
     },
     session: session

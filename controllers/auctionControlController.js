@@ -7,6 +7,7 @@ const AuctionRegistration = require("../models/AuctionRegistration");
 const Team = require("../models/Team");
 const { getAuctionBasePrice, getRequiredPlayers } = require("../utils/purseRules");
 const { shouldReturnUnsold } = require("../utils/unsoldReturn");
+
 const { emitPublicUpdate } = require("../socket/auctionSocket");
 const {
   pickNextPlayer,
@@ -616,8 +617,8 @@ const startNextPlayer = async (req, res) => {
 
     nextPlayer.status = "auctioning";
 
-    // The base price comes from the auction (set when it was created) and is
-    // applied now, when bidding on this player starts.
+    // Every player starts at the auction's opening bid. It is applied now,
+    // when bidding on this player starts, so a changed opening bid is used.
     nextPlayer.basePrice = getAuctionBasePrice(auction, nextPlayer);
 
     nextPlayer.currentBid = nextPlayer.basePrice;

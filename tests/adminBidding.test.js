@@ -15,8 +15,8 @@ const auction = {
   ],
 };
 
-test("opening bid is base price but never below the minimum bid", () => {
-  assert.equal(getOpeningBid({ basePrice: 200000 }, auction), 200000);
+test("opening bid is the auction's minimum opening bid, whatever the player's stored price", () => {
+  assert.equal(getOpeningBid({ basePrice: 200000 }, auction), 100000);
   assert.equal(getOpeningBid({ basePrice: 50000 }, auction), 100000);
 });
 
@@ -49,7 +49,7 @@ test("buy is disabled for a full squad, inactive team or no bid", () => {
   assert.equal(getBuyEligibility({ team: full, amount: 0, maxPlayersPerTeam: 9 }).canBuy, false);
 });
 
-const purseAuction = { minimumBid: 100000, playerBasePrice: 100000, maxPlayersPerTeam: 15, requiredPlayersPerTeam: 11 };
+const purseAuction = { minimumBid: 100000, maxPlayersPerTeam: 15, requiredPlayersPerTeam: 11 };
 
 test("reserve rule: buy is disabled when the bid would leave too little for the rest of the squad", () => {
   // purse 1 Cr, icon + owner already in squad => max bid 92 Lac
@@ -69,7 +69,9 @@ test("reserve rule: enough purse but the reserve would be broken", () => {
   assert.equal(getBuyEligibility({ team, amount: 1400000, maxPlayersPerTeam: 15, auction: purseAuction }).canBuy, false);
 });
 
-test("opening bid uses the auction base price set at creation", () => {
+test("opening bid is the auction's minimum opening bid for every player", () => {
   assert.equal(getOpeningBid({ basePrice: 999 }, purseAuction), 100000);
-  assert.equal(getOpeningBid({ basePrice: 500000 }, { minimumBid: 100000 }), 500000); // old auction
+  assert.equal(getOpeningBid({ basePrice: 500000 }, purseAuction), 100000);
+  // changing the opening bid 1 Lac -> 2 Lac changes it for all players
+  assert.equal(getOpeningBid({ basePrice: 100000 }, { ...purseAuction, minimumBid: 200000 }), 200000);
 });
