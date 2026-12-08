@@ -13,46 +13,18 @@ const {
 } = require("../utils/playerImport");
 const { reserveAuctionNumbers } = require("../utils/playerNumbers");
 
-const XLSX_CONTENT_TYPE =
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const {
+  XLSX_CONTENT_TYPE,
+  looksLikeXlsx,
+  sheetToRows: readSheet,
+} = require("../utils/excelIO");
 
-// An .xlsx file is a ZIP container: it always starts with "PK".
-const looksLikeXlsx = (buffer) =>
-  Buffer.isBuffer(buffer) &&
-  buffer.length > 4 &&
-  buffer[0] === 0x50 &&
-  buffer[1] === 0x4b;
-
-// ExcelJS returns rich objects for hyperlinks, formulas and rich text.
-const cellToValue = (value) => {
-  if (value === null || value === undefined) return "";
-  if (value instanceof Date) return value.toISOString();
-  if (typeof value === "object") {
-    if (Array.isArray(value.richText))
-      return value.richText.map((part) => part.text).join("");
-    if (value.result !== undefined) return cellToValue(value.result);
-    if (value.text !== undefined) return cellToValue(value.text);
-    if (value.hyperlink) return value.hyperlink;
-    return "";
-  }
-  return value;
-};
-
-// Sheet -> array of rows (first row = headers)
-const sheetToRows = (worksheet) => {
-  const columnCount = Math.min(worksheet.columnCount || 0, COLUMNS.length + 10);
-  const rowCount = Math.min(worksheet.rowCount || 0, MAX_IMPORT_ROWS + 50);
-  const rows = [];
-  for (let rowNumber = 1; rowNumber <= rowCount; rowNumber += 1) {
-    const row = worksheet.getRow(rowNumber);
-    rows.push(
-      Array.from({ length: columnCount }, (_, index) =>
-        cellToValue(row.getCell(index + 1).value),
-      ),
-    );
-  }
-  return rows;
-};
+// Sheet -> rows, limited to the columns we know and a few rows more than the maximum
+const sheetToRows = (worksheet) =>
+  readSheet(worksheet, {
+    maxColumns: 40, // exported files carry extra columns (status, team, custom answers...)
+    maxRows: MAX_IMPORT_ROWS + 50,
+  });
 
 /*
 |--------------------------------------------------------------------------

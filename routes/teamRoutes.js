@@ -12,7 +12,15 @@ const {
   deleteTeam,
 } = require("../controllers/teamController");
 
-const { protectRoute } = require("../middleware/authMiddleware");
+const {
+  getTeamImportFormat,
+  downloadTeamImportTemplate,
+  importTeams,
+  exportTeams,
+} = require("../controllers/teamExcelController");
+const excelUpload = require("../middleware/excelUploadMiddleware");
+
+const { protectRoute, managerOrAdmin } = require("../middleware/authMiddleware");
 
 const {
   requireAuctionManager,
@@ -25,6 +33,29 @@ router.get(
   protectRoute,
   requireAuctionViewer("auctionIdParam"),
   getTeamsByAuction,
+);
+
+// EXCEL: export, import format / sample file, import (must stay above "/:id")
+router.get(
+  "/export/:auctionId",
+  protectRoute,
+  requireAuctionManager("auctionIdParam"),
+  exportTeams,
+);
+router.get("/import/format", protectRoute, managerOrAdmin, getTeamImportFormat);
+router.get(
+  "/import/template",
+  protectRoute,
+  managerOrAdmin,
+  downloadTeamImportTemplate,
+);
+// Multer first: auctionId arrives in the multipart body.
+router.post(
+  "/import",
+  protectRoute,
+  excelUpload.single("file"),
+  requireAuctionManager("auctionIdBody"),
+  importTeams,
 );
 
 // GET SINGLE TEAM

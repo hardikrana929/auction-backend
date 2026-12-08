@@ -26,6 +26,7 @@ const {
   importPlayers,
 } = require("../controllers/playerImportController");
 const excelUpload = require("../middleware/excelUploadMiddleware");
+const { exportPlayers } = require("../controllers/playerExportController");
 
 const { protectRoute, managerOrAdmin } = require("../middleware/authMiddleware");
 
@@ -62,6 +63,14 @@ router.delete(
   protectRoute,
   requireAuctionManager("auctionIdParam"),
   disableRegistrationLink,
+);
+
+// Excel export of the players of an auction (admin / assigned auction admin)
+router.get(
+  "/export/:auctionId",
+  protectRoute,
+  requireAuctionManager("auctionIdParam"),
+  exportPlayers,
 );
 
 // Excel import (must stay above "/:id")
