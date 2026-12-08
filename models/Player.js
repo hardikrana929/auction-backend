@@ -104,6 +104,16 @@ const playerSchema = new mongoose.Schema(
       },
     ],
 
+    // Answers to the custom questions the organiser added to the public
+    // registration form (label + answer, as they were when the player registered).
+    customFields: [
+      {
+        _id: false,
+        label: { type: String, trim: true, maxlength: 60 },
+        value: { type: String, trim: true, maxlength: 500 },
+      },
+    ],
+
     experience: {
       type: Number,
       min: 0,

@@ -1,5 +1,10 @@
 const crypto = require("crypto");
 const { getAuctionBasePrice } = require("./purseRules");
+const {
+  getEffectiveForm,
+  validateCustomAnswers,
+  FIELD_LABELS,
+} = require("./registrationForm");
 
 const ROLES = ["Batsman", "Bowler", "All Rounder", "Wicket Keeper"];
 const GENDERS = ["Male", "Female", "Other"];
@@ -86,13 +91,21 @@ const optionalEnum = (value, allowed, label, fallback) => {
  *
  * @returns {{ error: string } | { data: object }}
  */
-const validatePublicPlayerInput = (body = {}, auction = {}) => {
+const validatePublicPlayerInput = (body = {}, auction = {}, formConfig) => {
+  // What the organiser chose for this form (the original form if nothing was customised).
+  const form = formConfig || getEffectiveForm(auction);
+  const mode = (key) => form.fields[key] || "optional";
+  // A field the organiser hid is not part of the form: whatever a visitor
+  // sends for it is ignored.
+  const needed = (key) => mode(key) === "required";
+  const pick = (key) => (mode(key) === "hidden" ? undefined : body[key]);
+
   const fullName = text(body.fullName);
   const lastName = text(body.lastName);
   const villageTown = text(body.villageTown);
   const contactNo = text(body.contactNo);
-  const whatsappNo = text(body.whatsappNo);
-  const bio = text(body.bio);
+  const whatsappNo = text(pick("whatsappNo"));
+  const bio = text(pick("bio"));
 
   if (!fullName || !lastName || !villageTown || !body.role || !contactNo) {
     return {
@@ -117,8 +130,14 @@ const validatePublicPlayerInput = (body = {}, auction = {}) => {
   if (!TEN_DIGITS.test(contactNo)) {
     return { error: "Contact number must contain exactly 10 digits." };
   }
+  if (needed("whatsappNo") && !whatsappNo) {
+    return { error: `${FIELD_LABELS.whatsappNo} is required.` };
+  }
   if (whatsappNo && !TEN_DIGITS.test(whatsappNo)) {
     return { error: "WhatsApp number must contain exactly 10 digits." };
+  }
+  if (needed("bio") && !bio) {
+    return { error: `${FIELD_LABELS.bio} is required.` };
   }
   if (bio.length > 500) {
     return { error: "Bio must be 500 characters or fewer." };
@@ -128,41 +147,55 @@ const validatePublicPlayerInput = (body = {}, auction = {}) => {
   if (role.error || !role.value) {
     return { error: role.error || "Role is required." };
   }
-  const gender = optionalEnum(body.gender, GENDERS, "Gender", "Male");
+
+  // Standard fields the organiser made required must be answered.
+  for (const key of ["gender", "battingHand", "bowlingStyle", "age", "experience"]) {
+    const value = pick(key);
+    if (needed(key) && (value === undefined || value === null || value === "")) {
+      return { error: `${FIELD_LABELS[key]} is required.` };
+    }
+  }
+  const gender = optionalEnum(pick("gender"), GENDERS, "Gender", "Male");
   if (gender.error) return { error: gender.error };
   const battingHand = optionalEnum(
-    body.battingHand,
+    pick("battingHand"),
     BATTING_HANDS,
     "Batting hand",
     "Right Hand",
   );
   if (battingHand.error) return { error: battingHand.error };
   const bowlingStyle = optionalEnum(
-    body.bowlingStyle,
+    pick("bowlingStyle"),
     BOWLING_STYLES,
     "Bowling style",
     "Does Not Bowl",
   );
   if (bowlingStyle.error) return { error: bowlingStyle.error };
 
-  const age = optionalInt(body.age, { min: 10, max: 60, label: "Age" });
+  const age = optionalInt(pick("age"), { min: 10, max: 60, label: "Age" });
   if (age.error) return { error: age.error };
-  const experience = optionalInt(body.experience, {
+  const experience = optionalInt(pick("experience"), {
     min: 0,
     max: 60,
     label: "Experience",
   });
   if (experience.error) return { error: experience.error };
 
-  const specialization = toList(body.specialization)
+  const specialization = toList(pick("specialization"))
     .filter((item) => typeof item === "string")
     .map((item) => item.trim())
     .filter(Boolean);
+  if (needed("specialization") && specialization.length === 0) {
+    return { error: `${FIELD_LABELS.specialization} is required.` };
+  }
   if (specialization.length > 10 || specialization.some((s) => s.length > 40)) {
     return {
       error: "Specialization: up to 10 items of 40 characters each.",
     };
   }
+
+  const custom = validateCustomAnswers(body, form);
+  if (custom.error) return { error: custom.error };
 
   const basePrice = getAuctionBasePrice(auction) || 1;
   const budget = Number(auction.teamBudget ?? auction.startingBudget);
@@ -188,6 +221,7 @@ const validatePublicPlayerInput = (body = {}, auction = {}) => {
       age: age.value,
       experience: experience.value ?? 0,
       specialization,
+      customFields: custom.customFields,
       basePrice,
     },
   };

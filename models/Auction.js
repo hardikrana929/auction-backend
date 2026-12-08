@@ -139,6 +139,10 @@ const auctionSchema = new mongoose.Schema(
        dedicated /api/players/registration-link endpoints. */
     playerRegistrationToken: { type: String, select: false },
     playerRegistrationOpen: { type: Boolean, default: false },
+    /* What the public registration form asks (chosen when the link is
+       generated): { fields: { key: required|optional|hidden }, customFields: [...] }.
+       Empty = the original default form. Sanitised by utils/registrationForm.js. */
+    playerRegistrationForm: { type: mongoose.Schema.Types.Mixed, default: undefined },
 
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,

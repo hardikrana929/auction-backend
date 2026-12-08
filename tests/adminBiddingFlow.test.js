@@ -14,7 +14,7 @@ const oid = () => new mongoose.Types.ObjectId();
 const same = (a, b) => String(a?._id || a) === String(b?._id || b);
 const db = {};
 const q = (get) => {
-  const api = { session: () => api, select: () => api, sort: () => api, lean: () => api, then: (a, b) => Promise.resolve().then(get).then(a, b) };
+  const api = { session: () => api, select: () => api, sort: () => api, lean: () => api, limit: () => api, then: (a, b) => Promise.resolve().then(get).then(a, b) };
   return api;
 };
 const stub = (rel, exports) => {
@@ -39,6 +39,7 @@ stub("models/AuctionSession.js", {
 });
 stub("models/Player.js", {
   findById: () => q(() => db.player),
+  updateOne: async (f, u) => { Object.assign(db.player, u.$set || {}); },
   findOne: (f) => q(() => (db.other && matches(db.other, f) ? db.other : null)),
 });
 stub("models/Team.js", {
@@ -62,7 +63,11 @@ stub("models/AuctionRegistration.js", {
   findOne: (f) => q(() => db.regs.find((r) => same(r.team, f.team) && r.status === f.status) || null),
 });
 stub("models/Bid.js", {
-  create: async (docs) => docs.map((d) => { const b = { _id: oid(), createdAt: new Date(), status: "active", ...d }; db.bids.push(b); return b; }),
+  create: async (docs) => {
+    const list = (Array.isArray(docs) ? docs : [docs]).map((d) => { const b = { _id: oid(), createdAt: new Date(), status: "active", ...d }; db.bids.push(b); return b; });
+    return Array.isArray(docs) ? list : list[0];
+  },
+  find: (f) => q(() => [...db.bids].filter((b) => b.status === f.status).reverse().slice(0, 2)),
   findOne: (f) => q(() => [...db.bids].filter((b) => b.status === f.status).reverse()[0] || null),
   deleteOne: async ({ _id }) => { db.bids = db.bids.filter((b) => !same(b._id, _id)); },
   deleteMany: async (f) => { db.bids = db.bids.filter((b) => b.status !== f.status); },

@@ -9,6 +9,11 @@ const {
 } = require("../utils/cloudinaryUpload");
 const { validateImageBuffer } = require("../utils/imageValidation");
 const {
+  normalizeFormConfig,
+  getEffectiveForm,
+  toPublicForm,
+} = require("../utils/registrationForm");
+const {
   generateRegistrationToken,
   isValidRegistrationToken,
   getClosedReason,
@@ -25,7 +30,7 @@ const NOT_VALID_MESSAGE = "This registration link is not valid.";
 
 const loadWithToken = (auctionId) =>
   Auction.findById(auctionId).select(
-    "name status playerRegistrationToken playerRegistrationOpen",
+    "name status playerRegistrationToken playerRegistrationOpen playerRegistrationForm",
   );
 
 const linkPayload = async (auction) => {
@@ -42,6 +47,9 @@ const linkPayload = async (auction) => {
     auctionStatus: auction.status,
     acceptingNow: enabled && getClosedReason(auction) === null,
     selfRegisteredCount,
+    // What the public form asks (the default form until the organiser changes it)
+    form: toPublicForm(getEffectiveForm(auction)),
+    formCustomized: Boolean(auction.playerRegistrationForm),
   };
 };
 
@@ -54,9 +62,23 @@ const getRegistrationLink = asyncHandler(async (req, res) => {
 // POST /api/players/registration-link/:auctionId
 // Creates the link (idempotent). Body { regenerate: true } replaces the token,
 // which immediately stops the previously shared URL from working.
+// Body { form } sets what the public form asks (required / optional / hidden
+// standard fields + custom fields). Sending a form to an existing link updates
+// the form and keeps the same link.
 const generateRegistrationLink = asyncHandler(async (req, res) => {
   const regenerate = req.body?.regenerate === true || req.body?.regenerate === "true";
   const auction = await loadWithToken(req.auction._id);
+
+  let formChanged = false;
+  if (req.body?.form !== undefined) {
+    const result = normalizeFormConfig(req.body.form);
+    if (result.error) {
+      return res.status(400).json({ success: false, message: result.error });
+    }
+    auction.playerRegistrationForm = result.form;
+    auction.markModified("playerRegistrationForm");
+    formChanged = true;
+  }
 
   if (!auction.playerRegistrationToken || regenerate) {
     auction.playerRegistrationToken = generateRegistrationToken();
@@ -68,7 +90,9 @@ const generateRegistrationLink = asyncHandler(async (req, res) => {
     success: true,
     message: regenerate
       ? "A new link was generated. The old link no longer works."
-      : "Registration link is ready to share.",
+      : formChanged
+        ? "Registration form saved. The link is ready to share."
+        : "Registration link is ready to share.",
     link: await linkPayload(auction),
   });
 });
@@ -123,7 +147,7 @@ const disableRegistrationLink = asyncHandler(async (req, res) => {
 const findAuctionByToken = (token) => {
   if (!isValidRegistrationToken(token)) return null;
   return Auction.findOne({ playerRegistrationToken: token }).select(
-    "name description image date status minimumBid teamBudget startingBudget playerRegistrationOpen",
+    "name description image date status minimumBid teamBudget startingBudget playerRegistrationOpen playerRegistrationForm",
   );
 };
 
@@ -143,6 +167,8 @@ const getPublicRegistration = asyncHandler(async (req, res) => {
       date: auction.date,
     },
     registration: { open: closedReason === null, closedReason },
+    // The fields the organiser chose for this form.
+    form: toPublicForm(getEffectiveForm(auction)),
   });
 });
 
@@ -172,11 +198,18 @@ const submitPublicRegistration = asyncHandler(async (req, res) => {
     });
   }
 
+  const form = getEffectiveForm(auction);
+
+  // The organiser may hide the photo (ignore any file sent) or require it.
+  if (form.fields.photo === "hidden") req.file = undefined;
   if (req.file && !validateImageBuffer(req.file.buffer, req.file.mimetype)) {
     return res.status(400).json({ success: false, message: "Invalid image file" });
   }
+  if (form.fields.photo === "required" && !req.file) {
+    return res.status(400).json({ success: false, message: "Photo is required." });
+  }
 
-  const result = validatePublicPlayerInput(req.body, auction);
+  const result = validatePublicPlayerInput(req.body, auction, form);
   if (result.error) {
     return res.status(400).json({ success: false, message: result.error });
   }

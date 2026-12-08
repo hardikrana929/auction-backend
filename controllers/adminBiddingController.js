@@ -83,6 +83,38 @@ const loadLiveContext = async ({ auctionId, playerId, session }) => {
   return { auction, auctionSession, player };
 };
 
+/*
+ * Raising / undoing a bid touches one bid row, so it does NOT use a database
+ * transaction and reads everything it needs in ONE parallel round trip.
+ * (Each sequential database call costs a full network round trip to MongoDB;
+ * on a deployed server that is often 50-200 ms, so 12 calls felt like seconds.)
+ * Selling and rolling back still use transactions, because they move money.
+ */
+const loadLiveContextFast = async ({ auctionId, playerId }) => {
+  if (!mongoose.Types.ObjectId.isValid(auctionId)) throw fail("Invalid auction ID.");
+  if (!mongoose.Types.ObjectId.isValid(playerId)) throw fail("Invalid player ID.");
+
+  const [auction, auctionSession, player, bids] = await Promise.all([
+    Auction.findById(auctionId).lean(),
+    AuctionSession.findOne({ auction: auctionId }).lean(),
+    Player.findById(playerId).lean(),
+    Bid.find({ auction: auctionId, player: playerId, status: "active" })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(2)
+      .lean(),
+  ]);
+
+  if (!auction) throw fail("Auction not found.", 404);
+  if (auction.status !== "live") throw fail("Auction is not live.");
+  if (auctionSession?.isPaused) throw fail("Auction is paused", 409, "AUCTION_PAUSED");
+  if (!player) throw fail("Player not found.", 404);
+  if (String(player.auction) !== String(auctionId))
+    throw fail("Player does not belong to this auction.");
+
+  // bids[0] = latest raise, bids[1] = the one before it
+  return { auction, player, latest: bids[0] || null, previous: bids[1] || null };
+};
+
 const latestActiveBid = (auctionId, playerId, session) =>
   Bid.findOne({ auction: auctionId, player: playerId, status: "active" })
     .sort({ createdAt: -1, _id: -1 })
@@ -94,80 +126,58 @@ const latestActiveBid = (auctionId, playerId, session) =>
 |--------------------------------------------------------------------------
 */
 const raiseBid = async (req, res) => {
-  const session = await mongoose.startSession();
   try {
     const { auctionId, playerId } = req.body;
-    let result;
 
-    await session.withTransaction(async () => {
-      const { auction, player } = await loadLiveContext({
-        auctionId,
-        playerId,
-        session,
-      });
-      if (player.status !== "auctioning")
-        throw fail("This player is not currently being auctioned.");
+    const { auction, player, latest } = await loadLiveContextFast({ auctionId, playerId });
+    if (player.status !== "auctioning")
+      throw fail("This player is not currently being auctioned.");
 
-      const latest = await latestActiveBid(auctionId, playerId, session);
-      const current = latest
-        ? Number(latest.amount)
-        : getOpeningBid(player, auction);
-      const { increment, nextBid } = getNextRaise(current, auction);
-      if (!(increment > 0))
-        throw fail("Bid increment is not configured for this auction.");
+    const current = latest ? Number(latest.amount) : getOpeningBid(player, auction);
+    const { increment, nextBid } = getNextRaise(current, auction);
+    if (!(increment > 0))
+      throw fail("Bid increment is not configured for this auction.");
 
-      const [bid] = await Bid.create(
-        [
-          {
-            auction: auction._id,
-            player: player._id,
-            team: null,
-            bidder: userId(req),
-            amount: nextBid,
-          },
-        ],
-        { session },
-      );
-
-      player.currentBid = nextBid;
-      player.currentBidder = null;
-      await player.save({ session });
-
-      await logTransaction({
+    // The bid row is the source of truth. The other writes are bookkeeping and
+    // run in parallel with it (one round trip instead of four).
+    const [bid] = await Promise.all([
+      Bid.create({
+        auction: auction._id,
+        player: player._id,
+        team: null,
+        bidder: userId(req),
+        amount: nextBid,
+      }),
+      Player.updateOne({ _id: player._id }, { $set: { currentBid: nextBid, currentBidder: null } }),
+      logTransaction({
         auction: auction._id,
         player: player._id,
         team: null,
         type: "bid",
         amount: nextBid,
         createdBy: userId(req),
-        session,
-      });
-      await AuctionSession.updateOne(
+      }),
+      AuctionSession.updateOne(
         { auction: auctionId },
         { $set: { lastAction: "bid_raised", lastActionAt: new Date() } },
-        { session },
-      );
+      ),
+    ]);
 
-      result = {
-        bid,
-        player,
-        currentBid: nextBid,
-        ...getNextRaise(nextBid, auction),
-      };
-    });
+    const result = {
+      bid,
+      playerId: player._id,
+      currentBid: nextBid,
+      ...getNextRaise(nextBid, auction),
+    };
 
     const io = getIo(req);
     if (io) {
       io.to(getAuctionRoom(auctionId)).emit("bid:new", {
         auctionId,
-        playerId: result.player._id,
-        bid: {
-          _id: result.bid._id,
-          amount: result.currentBid,
-          createdAt: result.bid.createdAt,
-        },
-        amount: result.currentBid,
-        currentBid: result.currentBid,
+        playerId: result.playerId,
+        bid: { _id: bid._id, amount: nextBid, createdAt: bid.createdAt },
+        amount: nextBid,
+        currentBid: nextBid,
         nextBid: result.nextBid,
         increment: result.increment,
       });
@@ -177,16 +187,14 @@ const raiseBid = async (req, res) => {
     return res.status(201).json({
       success: true,
       message: "Bid raised.",
-      bid: result.bid,
-      currentBid: result.currentBid,
+      bid: { _id: bid._id, amount: nextBid, createdAt: bid.createdAt },
+      currentBid: nextBid,
       nextBid: result.nextBid,
       increment: result.increment,
     });
   } catch (error) {
     console.error("raiseBid error:", error);
     return sendError(res, error, "Unable to raise bid.");
-  } finally {
-    await session.endSession();
   }
 };
 
@@ -196,67 +204,44 @@ const raiseBid = async (req, res) => {
 |--------------------------------------------------------------------------
 */
 const undoRaise = async (req, res) => {
-  const session = await mongoose.startSession();
   try {
     const { auctionId, playerId } = req.body;
-    let result;
 
-    await session.withTransaction(async () => {
-      const { auction, player } = await loadLiveContext({
-        auctionId,
-        playerId,
-        session,
-      });
-      if (player.status !== "auctioning")
-        throw fail("This player is not currently being auctioned.");
+    const { auction, player, latest, previous } = await loadLiveContextFast({ auctionId, playerId });
+    if (player.status !== "auctioning")
+      throw fail("This player is not currently being auctioned.");
+    if (!latest) throw fail("There is no raised bid to undo.");
 
-      const latest = await latestActiveBid(auctionId, playerId, session);
-      if (!latest) throw fail("There is no raised bid to undo.");
+    const restored = previous ? Number(previous.amount) : getOpeningBid(player, auction);
 
-      await Bid.deleteOne({ _id: latest._id }, { session });
-
-      const previous = await latestActiveBid(auctionId, playerId, session);
-      const restored = previous
-        ? Number(previous.amount)
-        : getOpeningBid(player, auction);
-
-      player.currentBid = restored;
-      player.currentBidder = null;
-      await player.save({ session });
-
-      await logTransaction({
+    await Promise.all([
+      Bid.deleteOne({ _id: latest._id }),
+      Player.updateOne({ _id: player._id }, { $set: { currentBid: restored, currentBidder: null } }),
+      logTransaction({
         auction: auction._id,
         player: player._id,
         team: null,
         type: "bid_undo",
         amount: Number(latest.amount),
         createdBy: userId(req),
-        session,
-      });
-      await AuctionSession.updateOne(
+      }),
+      AuctionSession.updateOne(
         { auction: auctionId },
         { $set: { lastAction: "bid_undone", lastActionAt: new Date() } },
-        { session },
-      );
+      ),
+    ]);
 
-      result = {
-        player,
-        removed: latest,
-        currentBid: restored,
-        ...getNextRaise(restored, auction),
-      };
-    });
-
+    const next = getNextRaise(restored, auction);
     const io = getIo(req);
     if (io) {
       io.to(getAuctionRoom(auctionId)).emit("bid:new", {
         auctionId,
-        playerId: result.player._id,
+        playerId: player._id,
         undone: true,
-        amount: result.currentBid,
-        currentBid: result.currentBid,
-        nextBid: result.nextBid,
-        increment: result.increment,
+        amount: restored,
+        currentBid: restored,
+        nextBid: next.nextBid,
+        increment: next.increment,
       });
       emitPublicUpdate(io, auctionId, "bid");
     }
@@ -264,15 +249,13 @@ const undoRaise = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Last bid removed.",
-      currentBid: result.currentBid,
-      nextBid: result.nextBid,
-      increment: result.increment,
+      currentBid: restored,
+      nextBid: next.nextBid,
+      increment: next.increment,
     });
   } catch (error) {
     console.error("undoRaise error:", error);
     return sendError(res, error, "Unable to undo bid.");
-  } finally {
-    await session.endSession();
   }
 };
 

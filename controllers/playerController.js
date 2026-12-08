@@ -249,6 +249,7 @@ const getPlayersByAuction = async (req, res) => {
       const value = showAuctionPrice(item.toObject());
       if (!isManager) {
         delete value.contactNo;
+        delete value.customFields; // registration answers are for organisers only
         delete value.whatsappNo;
       }
       return value;
@@ -293,6 +294,7 @@ const getPlayerById = async (req, res) => {
     const safePlayer = player.toObject();
     if (req.user?.role !== "admin" && req.user?.role !== "auction_manager") {
       delete safePlayer.contactNo;
+      delete safePlayer.customFields;
       delete safePlayer.whatsappNo;
     }
     res.status(200).json({ success: true, player: safePlayer });

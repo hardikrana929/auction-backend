@@ -30,7 +30,11 @@ const getControlDashboard = asyncHandler(async (req, res) => {
   const auction = req.auction; // loaded by requireAuctionManager
   const auctionId = auction._id;
 
-  const [session, registrations, counts] = await Promise.all([
+  // Everything that does not depend on something else is read in ONE parallel
+  // round trip; the two reads that need the result (bid history of the player
+  // on the block, the teams of the approved registrations) run in a second one.
+  // Sequential database calls were the main cause of a slow dashboard.
+  const [session, registrations, counts, recentSold, availablePlayers] = await Promise.all([
     AuctionSession.findOne({ auction: auctionId })
       .populate("currentPlayer")
       .lean(),
@@ -41,25 +45,45 @@ const getControlDashboard = asyncHandler(async (req, res) => {
       { $match: { auction: auctionId } },
       { $group: { _id: "$status", count: { $sum: 1 } } },
     ]),
+    // recent sales (for the Roll back action)
+    Player.find({ auction: auctionId, status: "sold" })
+      .sort({ updatedAt: -1 })
+      .limit(10)
+      .populate("soldTo", "name logo")
+      .select("fullName lastName photo role soldTo soldPrice updatedAt")
+      .lean(),
+    // players the admin can pick manually
+    Player.find({ auction: auctionId, status: "available" })
+      .sort({ auctionOrder: 1, createdAt: 1 })
+      .limit(500)
+      .select("fullName lastName role basePrice auctionNumber auctionOrder")
+      .lean(),
   ]);
 
   // ---- player on the block
-  let currentPlayer = session?.currentPlayer || null;
+  const currentPlayer = session?.currentPlayer || null;
   let bids = [];
   let currentBid = 0;
   let nextRaise = { increment: 0, nextBid: 0 };
 
   const onTheBlock = currentPlayer?.status === "auctioning";
+
+  const teamIds = registrations.map((item) => item.team);
+  const [history, teams] = await Promise.all([
+    onTheBlock
+      ? Bid.find({ auction: auctionId, player: currentPlayer._id, status: "active" })
+          .sort({ createdAt: -1, _id: -1 })
+          .limit(100)
+          .select("amount createdAt")
+          .lean()
+      : Promise.resolve([]),
+    Team.find({ _id: { $in: teamIds } })
+      .select("name logo ownerName totalBudget remainingBudget players status")
+      .sort({ name: 1 })
+      .lean(),
+  ]);
+
   if (onTheBlock) {
-    const history = await Bid.find({
-      auction: auctionId,
-      player: currentPlayer._id,
-      status: "active",
-    })
-      .sort({ createdAt: -1, _id: -1 })
-      .limit(100)
-      .select("amount createdAt")
-      .lean();
     bids = history;
     currentBid = history.length
       ? Number(history[0].amount)
@@ -70,12 +94,6 @@ const getControlDashboard = asyncHandler(async (req, res) => {
   }
 
   // ---- teams (approved for this auction), with live budget + buy flag
-  const teamIds = registrations.map((item) => item.team);
-  const teams = await Team.find({ _id: { $in: teamIds } })
-    .select("name logo ownerName totalBudget remainingBudget players status")
-    .sort({ name: 1 })
-    .lean();
-
   const requiredPlayers = getRequiredPlayers(auction);
   const basePrice = getAuctionBasePrice(auction, currentPlayer);
 
@@ -118,24 +136,6 @@ const getControlDashboard = asyncHandler(async (req, res) => {
         : null,
     };
   });
-
-  // ---- recent sales (for the Roll back action)
-  const recentSold = await Player.find({ auction: auctionId, status: "sold" })
-    .sort({ updatedAt: -1 })
-    .limit(10)
-    .populate("soldTo", "name logo")
-    .select("fullName lastName photo role soldTo soldPrice updatedAt")
-    .lean();
-
-  // ---- players the admin can pick manually
-  const availablePlayers = await Player.find({
-    auction: auctionId,
-    status: "available",
-  })
-    .sort({ auctionOrder: 1, createdAt: 1 })
-    .limit(500)
-    .select("fullName lastName role basePrice auctionNumber auctionOrder")
-    .lean();
 
   const byStatus = Object.fromEntries(counts.map((c) => [c._id, c.count]));
 
